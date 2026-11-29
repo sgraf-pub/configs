@@ -1,0 +1,8 @@
+---
+# defaults file for linux role
+
+# Enable automatic idle power-saver switching on battery
+# (GNOME Wayland + tuned-ppd)
+linux_idle_powersave_enabled: true
+linux_idle_powersave_timeout: 60
+linux_idle_powersave_on_ac: false

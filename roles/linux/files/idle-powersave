@@ -1,0 +1,633 @@
+#!/usr/bin/env python3
+"""Switch power-profiles-daemon/tuned-ppd to power-saver while idle on battery."""
+
+import argparse
+import logging
+import os
+import signal
+import sys
+
+import gi
+
+gi.require_version("Gio", "2.0")
+gi.require_version("GLib", "2.0")
+from gi.repository import Gio, GLib  # noqa: E402
+
+LOG = logging.getLogger("idle-powersave")
+
+DEFAULT_TIMEOUT_SECONDS = 60
+GSM_INHIBITOR_FLAG_IDLE = 8
+
+MUTTER_IDLE_BUS_NAME = "org.gnome.Mutter.IdleMonitor"
+MUTTER_IDLE_OBJECT_PATH = "/org/gnome/Mutter/IdleMonitor/Core"
+MUTTER_IDLE_INTERFACE = "org.gnome.Mutter.IdleMonitor"
+
+SESSION_MANAGER_BUS_NAME = "org.gnome.SessionManager"
+SESSION_MANAGER_OBJECT_PATH = "/org/gnome/SessionManager"
+SESSION_MANAGER_INTERFACE = "org.gnome.SessionManager"
+
+UPOWER_BUS_NAME = "org.freedesktop.UPower"
+UPOWER_OBJECT_PATH = "/org/freedesktop/UPower"
+UPOWER_INTERFACE = "org.freedesktop.UPower"
+
+PPD_BUS_NAME = "org.freedesktop.UPower.PowerProfiles"
+PPD_OBJECT_PATH = "/org/freedesktop/UPower/PowerProfiles"
+PPD_INTERFACE = "org.freedesktop.UPower.PowerProfiles"
+
+LOGIN1_BUS_NAME = "org.freedesktop.login1"
+LOGIN1_OBJECT_PATH = "/org/freedesktop/login1"
+LOGIN1_INTERFACE = "org.freedesktop.login1.Manager"
+
+HOLD_PROFILE_NAME = "power-saver"
+HOLD_PROFILE_REASON = "System idle"
+HOLD_PROFILE_APPLICATION = "idle-powersave"
+
+
+def _positive_int(value: str) -> int:
+    """Parse an integer >= 1 for argparse."""
+    try:
+        parsed = int(value)
+    except ValueError as err:
+        raise argparse.ArgumentTypeError(f"invalid integer value: {value!r}") from err
+    if parsed < 1:
+        raise argparse.ArgumentTypeError("timeout must be >= 1 second")
+    return parsed
+
+
+def _env_bool(name: str) -> bool:
+    """Return True when an environment variable holds a truthy value."""
+    return os.environ.get(name, "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    """Parse CLI arguments with environment variable defaults."""
+    timeout_env = os.environ.get("IDLE_POWERSAVE_TIMEOUT")
+    timeout_default = timeout_env if timeout_env else str(DEFAULT_TIMEOUT_SECONDS)
+
+    parser = argparse.ArgumentParser(
+        description="Hold the power-saver profile while GNOME Wayland is idle on battery.",
+    )
+    parser.add_argument(
+        "--timeout",
+        type=_positive_int,
+        default=timeout_default,
+        help=(
+            "Idle timeout in seconds (>= 1). "
+            f"Defaults to IDLE_POWERSAVE_TIMEOUT or {DEFAULT_TIMEOUT_SECONDS}."
+        ),
+    )
+    parser.add_argument(
+        "--ac",
+        action="store_true",
+        default=_env_bool("IDLE_POWERSAVE_ON_AC"),
+        help=(
+            "Allow holding power-saver even when on AC power. "
+            "Defaults to IDLE_POWERSAVE_ON_AC."
+        ),
+    )
+    parser.add_argument(
+        "-v",
+        "--verbose",
+        action="store_true",
+        help="Enable debug logging to stderr.",
+    )
+    return parser.parse_args(argv)
+
+
+class IdlePowersaveController:
+    """Tracks GNOME idle, inhibition, and battery state to hold power-saver."""
+
+    def __init__(self, timeout_seconds: int, allow_ac: bool) -> None:
+        """Initialize controller state without connecting to D-Bus yet."""
+        self.timeout_ms = timeout_seconds * 1000
+        self.allow_ac = allow_ac
+        self.loop = GLib.MainLoop()
+
+        self.is_idle = False
+        self.on_battery = False
+        self.is_inhibited = False
+        self.hold_cookie: int | None = None
+        self.idle_watch_id: int | None = None
+        self.active_watch_id: int | None = None
+        self._cleaned_up = False
+
+        self.idle_proxy: Gio.DBusProxy | None = None
+        self.session_proxy: Gio.DBusProxy | None = None
+        self.upower_proxy: Gio.DBusProxy | None = None
+        self.ppd_proxy: Gio.DBusProxy | None = None
+        self.login1_proxy: Gio.DBusProxy | None = None
+
+    @staticmethod
+    def _new_proxy(
+        bus: Gio.DBusConnection,
+        name: str,
+        object_path: str,
+        interface_name: str,
+    ) -> Gio.DBusProxy | None:
+        """Create a D-Bus proxy synchronously, returning None on error."""
+        try:
+            return Gio.DBusProxy.new_sync(
+                bus,
+                Gio.DBusProxyFlags.NONE,
+                None,
+                name,
+                object_path,
+                interface_name,
+                None,
+            )
+        except GLib.Error as err:
+            LOG.warning("Failed to create D-Bus proxy for %s: %s", name, err.message)
+            return None
+
+    def setup(self) -> bool:
+        """Connect to D-Bus services, initialize state, and register signal handlers.
+
+        Returns False if Mutter IdleMonitor is unavailable (e.g. non-GNOME session).
+        """
+        try:
+            session_bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        except GLib.Error as err:
+            LOG.info("Session D-Bus unavailable (%s); exiting.", err.message)
+            return False
+
+        self.idle_proxy = self._new_proxy(
+            session_bus,
+            MUTTER_IDLE_BUS_NAME,
+            MUTTER_IDLE_OBJECT_PATH,
+            MUTTER_IDLE_INTERFACE,
+        )
+        if self.idle_proxy is None or not self.idle_proxy.get_name_owner():
+            LOG.info("Mutter IdleMonitor unavailable (non-GNOME session); exiting.")
+            return False
+
+        self.idle_proxy.connect("g-signal", self._on_idle_signal)
+        self.idle_proxy.connect("notify::g-name-owner", self._on_idle_owner_changed)
+
+        self.session_proxy = self._new_proxy(
+            session_bus,
+            SESSION_MANAGER_BUS_NAME,
+            SESSION_MANAGER_OBJECT_PATH,
+            SESSION_MANAGER_INTERFACE,
+        )
+        if self.session_proxy is not None:
+            self.session_proxy.connect("g-signal", self._on_session_signal)
+            self.session_proxy.connect(
+                "notify::g-name-owner", self._on_session_owner_changed
+            )
+
+        try:
+            system_bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+        except GLib.Error as err:
+            LOG.warning("System D-Bus unavailable (%s); exiting.", err.message)
+            return False
+
+        self.upower_proxy = self._new_proxy(
+            system_bus,
+            UPOWER_BUS_NAME,
+            UPOWER_OBJECT_PATH,
+            UPOWER_INTERFACE,
+        )
+        if self.upower_proxy is not None:
+            self.upower_proxy.connect(
+                "g-properties-changed", self._on_upower_properties_changed
+            )
+            self.upower_proxy.connect(
+                "notify::g-name-owner", self._on_upower_owner_changed
+            )
+
+        self.ppd_proxy = self._new_proxy(
+            system_bus,
+            PPD_BUS_NAME,
+            PPD_OBJECT_PATH,
+            PPD_INTERFACE,
+        )
+        if self.ppd_proxy is not None:
+            self.ppd_proxy.connect("g-signal", self._on_ppd_signal)
+            self.ppd_proxy.connect(
+                "notify::g-name-owner", self._on_ppd_owner_changed
+            )
+
+        self.login1_proxy = self._new_proxy(
+            system_bus,
+            LOGIN1_BUS_NAME,
+            LOGIN1_OBJECT_PATH,
+            LOGIN1_INTERFACE,
+        )
+        if self.login1_proxy is not None:
+            self.login1_proxy.connect("g-signal", self._on_login1_signal)
+
+        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGINT, self._on_unix_signal)
+        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, self._on_unix_signal)
+
+        self._refresh_on_battery()
+        self._refresh_inhibited()
+        self._init_idle_state()
+        return True
+
+    def run(self) -> None:
+        """Run the GLib main loop and clean up on exit."""
+        try:
+            self.loop.run()
+        finally:
+            self.cleanup()
+
+    def cleanup(self) -> None:
+        """Release any active profile hold and remove Mutter idle watches."""
+        if self._cleaned_up:
+            return
+        self._cleaned_up = True
+        self._release_hold()
+        self._remove_idle_watch()
+        self._remove_active_watch()
+
+    def _on_unix_signal(self, *_args: object) -> bool:
+        """Handle SIGINT/SIGTERM by cleaning up and stopping the main loop."""
+        LOG.info("Received termination signal; shutting down.")
+        self.cleanup()
+        self.loop.quit()
+        return GLib.SOURCE_REMOVE
+
+    def _init_idle_state(self) -> None:
+        """Initialize idle state and Mutter watches based on current idle time."""
+        idle_ms = self._get_idle_time_ms()
+        if idle_ms is not None and idle_ms >= self.timeout_ms:
+            LOG.debug(
+                "Startup idle time %d ms >= %d ms; entering idle state immediately",
+                idle_ms,
+                self.timeout_ms,
+            )
+            self._enter_idle()
+        else:
+            LOG.debug(
+                "Startup idle time %s ms < %d ms; arming idle watch",
+                idle_ms,
+                self.timeout_ms,
+            )
+            self.is_idle = False
+            self._arm_idle_watch()
+            self._sync_hold()
+
+    def _get_idle_time_ms(self) -> int | None:
+        """Return current Mutter idle time in milliseconds, or None on error."""
+        if self.idle_proxy is None or not self.idle_proxy.get_name_owner():
+            return None
+        try:
+            result = self.idle_proxy.call_sync(
+                "GetIdletime",
+                None,
+                Gio.DBusCallFlags.NONE,
+                -1,
+                None,
+            )
+        except GLib.Error as err:
+            LOG.warning("GetIdletime failed: %s", err.message)
+            return None
+        return int(result.unpack()[0])
+
+    def _arm_idle_watch(self) -> None:
+        """Register Mutter idle watch for timeout_ms."""
+        if self.idle_watch_id is not None:
+            return
+        if self.idle_proxy is None or not self.idle_proxy.get_name_owner():
+            return
+        try:
+            result = self.idle_proxy.call_sync(
+                "AddIdleWatch",
+                GLib.Variant("(t)", (self.timeout_ms,)),
+                Gio.DBusCallFlags.NONE,
+                -1,
+                None,
+            )
+        except GLib.Error as err:
+            LOG.warning("AddIdleWatch failed: %s", err.message)
+            return
+        self.idle_watch_id = int(result.unpack()[0])
+        LOG.debug("Registered idle watch id=%d (%d ms)", self.idle_watch_id, self.timeout_ms)
+
+    def _arm_active_watch(self) -> None:
+        """Register Mutter user-active watch."""
+        if self.active_watch_id is not None:
+            return
+        if self.idle_proxy is None or not self.idle_proxy.get_name_owner():
+            return
+        try:
+            result = self.idle_proxy.call_sync(
+                "AddUserActiveWatch",
+                None,
+                Gio.DBusCallFlags.NONE,
+                -1,
+                None,
+            )
+        except GLib.Error as err:
+            LOG.warning("AddUserActiveWatch failed: %s", err.message)
+            return
+        self.active_watch_id = int(result.unpack()[0])
+        LOG.debug("Registered user-active watch id=%d", self.active_watch_id)
+
+    def _remove_watch(self, watch_id: int | None) -> None:
+        """Remove a Mutter idle watch by ID, ignoring errors."""
+        if watch_id is None:
+            return
+        if self.idle_proxy is None or not self.idle_proxy.get_name_owner():
+            return
+        try:
+            self.idle_proxy.call_sync(
+                "RemoveWatch",
+                GLib.Variant("(u)", (watch_id,)),
+                Gio.DBusCallFlags.NONE,
+                -1,
+                None,
+            )
+            LOG.debug("Removed Mutter watch id=%d", watch_id)
+        except GLib.Error as err:
+            LOG.debug("RemoveWatch(%d) ignored error: %s", watch_id, err.message)
+
+    def _remove_idle_watch(self) -> None:
+        """Remove the currently registered idle watch if any."""
+        watch_id = self.idle_watch_id
+        self.idle_watch_id = None
+        self._remove_watch(watch_id)
+
+    def _remove_active_watch(self) -> None:
+        """Remove the currently registered user-active watch if any."""
+        watch_id = self.active_watch_id
+        self.active_watch_id = None
+        self._remove_watch(watch_id)
+
+    def _enter_idle(self) -> None:
+        """Transition into idle state, watch for activity, and sync hold."""
+        self._remove_idle_watch()
+        self.is_idle = True
+        self._arm_active_watch()
+        self._sync_hold()
+
+    def _enter_active(self) -> None:
+        """Transition into active state, watch for idle, and sync hold."""
+        self._remove_active_watch()
+        self.is_idle = False
+        self._arm_idle_watch()
+        self._sync_hold()
+
+    def _reconcile_idle_state(self) -> None:
+        """Reconcile idle state and Mutter watches with GetIdletime()."""
+        idle_ms = self._get_idle_time_ms()
+        if idle_ms is None:
+            return
+        should_be_idle = idle_ms >= self.timeout_ms
+        if should_be_idle and not self.is_idle:
+            self._enter_idle()
+        elif not should_be_idle and self.is_idle:
+            self._enter_active()
+        elif not should_be_idle and self.idle_watch_id is None:
+            self._arm_idle_watch()
+        elif should_be_idle and self.active_watch_id is None:
+            self._arm_active_watch()
+
+    def _refresh_on_battery(self) -> None:
+        """Read UPower OnBattery property."""
+        if self.upower_proxy is None or not self.upower_proxy.get_name_owner():
+            self.on_battery = False
+            return
+        prop = self.upower_proxy.get_cached_property("OnBattery")
+        if prop is not None:
+            self.on_battery = bool(prop.unpack())
+            return
+        try:
+            result = self.upower_proxy.call_sync(
+                "org.freedesktop.DBus.Properties.Get",
+                GLib.Variant("(ss)", (UPOWER_INTERFACE, "OnBattery")),
+                Gio.DBusCallFlags.NONE,
+                -1,
+                None,
+            )
+        except GLib.Error as err:
+            LOG.debug("UPower OnBattery lookup failed: %s", err.message)
+            self.on_battery = False
+            return
+        self.on_battery = bool(result.unpack()[0])
+
+    def _refresh_inhibited(self) -> None:
+        """Query GNOME SessionManager for active idle inhibitors."""
+        if self.session_proxy is None or not self.session_proxy.get_name_owner():
+            self.is_inhibited = False
+            return
+        try:
+            result = self.session_proxy.call_sync(
+                "IsInhibited",
+                GLib.Variant("(u)", (GSM_INHIBITOR_FLAG_IDLE,)),
+                Gio.DBusCallFlags.NONE,
+                -1,
+                None,
+            )
+        except GLib.Error as err:
+            LOG.debug("SessionManager IsInhibited failed (%s); treating as false", err.message)
+            self.is_inhibited = False
+            return
+        self.is_inhibited = bool(result.unpack()[0])
+
+    def _sync_hold(self) -> None:
+        """Hold or release power-saver profile to match current state."""
+        should_hold = (
+            self.is_idle
+            and (self.on_battery or self.allow_ac)
+            and not self.is_inhibited
+        )
+        LOG.debug(
+            "State sync: should_hold=%s (idle=%s, on_battery=%s, allow_ac=%s, inhibited=%s, cookie=%s)",
+            should_hold,
+            self.is_idle,
+            self.on_battery,
+            self.allow_ac,
+            self.is_inhibited,
+            self.hold_cookie,
+        )
+        if should_hold and self.hold_cookie is None:
+            self._acquire_hold()
+        elif not should_hold and self.hold_cookie is not None:
+            self._release_hold()
+
+    def _acquire_hold(self) -> None:
+        """Call HoldProfile for power-saver and record the returned cookie."""
+        if self.ppd_proxy is None or not self.ppd_proxy.get_name_owner():
+            LOG.debug("PowerProfiles service unavailable; skipping HoldProfile")
+            return
+        try:
+            result = self.ppd_proxy.call_sync(
+                "HoldProfile",
+                GLib.Variant(
+                    "(sss)",
+                    (HOLD_PROFILE_NAME, HOLD_PROFILE_REASON, HOLD_PROFILE_APPLICATION),
+                ),
+                Gio.DBusCallFlags.NONE,
+                -1,
+                None,
+            )
+        except GLib.Error as err:
+            LOG.warning("HoldProfile failed: %s", err.message)
+            return
+        self.hold_cookie = int(result.unpack()[0])
+        LOG.info("Held %s profile (cookie=%d)", HOLD_PROFILE_NAME, self.hold_cookie)
+
+    def _release_hold(self) -> None:
+        """Release the active profile hold cookie if one is held."""
+        if self.hold_cookie is None:
+            return
+        cookie = self.hold_cookie
+        self.hold_cookie = None
+        if self.ppd_proxy is None or not self.ppd_proxy.get_name_owner():
+            LOG.debug("PowerProfiles unavailable; cleared stale cookie=%d", cookie)
+            return
+        try:
+            self.ppd_proxy.call_sync(
+                "ReleaseProfile",
+                GLib.Variant("(u)", (cookie,)),
+                Gio.DBusCallFlags.NONE,
+                -1,
+                None,
+            )
+        except GLib.Error as err:
+            LOG.warning("ReleaseProfile(%d) failed: %s", cookie, err.message)
+            return
+        LOG.info("Released %s profile hold (cookie=%d)", HOLD_PROFILE_NAME, cookie)
+
+    def _on_idle_signal(
+        self,
+        _proxy: Gio.DBusProxy,
+        _sender_name: str,
+        signal_name: str,
+        parameters: GLib.Variant,
+    ) -> None:
+        """Handle Mutter IdleMonitor WatchFired signals."""
+        if signal_name != "WatchFired":
+            return
+        watch_id = int(parameters.unpack()[0])
+        if watch_id == self.idle_watch_id:
+            LOG.debug("Idle watch %d fired", watch_id)
+            self._enter_idle()
+        elif watch_id == self.active_watch_id:
+            LOG.debug("User active watch %d fired", watch_id)
+            self.active_watch_id = None
+            self._enter_active()
+
+    def _on_idle_owner_changed(self, proxy: Gio.DBusProxy, _pspec: object) -> None:
+        """Re-initialize or reset watches if Mutter IdleMonitor restarts."""
+        owner = proxy.get_name_owner()
+        self.idle_watch_id = None
+        self.active_watch_id = None
+        if not owner:
+            LOG.debug("Mutter IdleMonitor disappeared; leaving idle state")
+            self.is_idle = False
+            self._sync_hold()
+        else:
+            LOG.debug("Mutter IdleMonitor appeared (%s); re-initializing", owner)
+            self._init_idle_state()
+
+    def _on_session_signal(
+        self,
+        _proxy: Gio.DBusProxy,
+        _sender_name: str,
+        signal_name: str,
+        _parameters: GLib.Variant,
+    ) -> None:
+        """Refresh inhibition state when SessionManager inhibitors change."""
+        if signal_name in {"InhibitorAdded", "InhibitorRemoved"}:
+            self._refresh_inhibited()
+            self._sync_hold()
+
+    def _on_session_owner_changed(self, _proxy: Gio.DBusProxy, _pspec: object) -> None:
+        """Refresh inhibition state when SessionManager ownership changes."""
+        self._refresh_inhibited()
+        self._sync_hold()
+
+    def _on_upower_properties_changed(
+        self,
+        _proxy: Gio.DBusProxy,
+        changed_properties: GLib.Variant,
+        invalidated_properties: list[str],
+    ) -> None:
+        """Update OnBattery when UPower emits PropertiesChanged."""
+        changed = changed_properties.unpack()
+        if "OnBattery" in changed:
+            self.on_battery = bool(changed["OnBattery"])
+            self._sync_hold()
+        elif "OnBattery" in invalidated_properties:
+            self._refresh_on_battery()
+            self._sync_hold()
+
+    def _on_upower_owner_changed(self, _proxy: Gio.DBusProxy, _pspec: object) -> None:
+        """Refresh OnBattery when UPower ownership changes."""
+        self._refresh_on_battery()
+        self._sync_hold()
+
+    def _on_ppd_signal(
+        self,
+        _proxy: Gio.DBusProxy,
+        _sender_name: str,
+        signal_name: str,
+        parameters: GLib.Variant,
+    ) -> None:
+        """Clear cookie on matching ProfileReleased without immediately re-holding."""
+        if signal_name != "ProfileReleased":
+            return
+        cookie = int(parameters.unpack()[0])
+        if cookie == self.hold_cookie:
+            LOG.info(
+                "Profile hold cookie=%d released externally; respecting override until next idle transition",
+                cookie,
+            )
+            self.hold_cookie = None
+
+    def _on_ppd_owner_changed(self, proxy: Gio.DBusProxy, _pspec: object) -> None:
+        """Clear stale hold cookies if PowerProfiles restarts or disappears."""
+        owner = proxy.get_name_owner()
+        if self.hold_cookie is not None:
+            LOG.debug(
+                "PowerProfiles owner changed (%s); clearing stale cookie=%d",
+                owner,
+                self.hold_cookie,
+            )
+            self.hold_cookie = None
+        if owner:
+            self._sync_hold()
+
+    def _on_login1_signal(
+        self,
+        _proxy: Gio.DBusProxy,
+        _sender_name: str,
+        signal_name: str,
+        parameters: GLib.Variant,
+    ) -> None:
+        """Reconcile state after resuming from sleep."""
+        if signal_name != "PrepareForSleep":
+            return
+        going_to_sleep = bool(parameters.unpack()[0])
+        if going_to_sleep:
+            LOG.debug("System preparing for sleep")
+            return
+        LOG.debug("System resumed from sleep; reconciling state")
+        self._refresh_on_battery()
+        self._refresh_inhibited()
+        self._reconcile_idle_state()
+        self._sync_hold()
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Entry point for idle-powersave."""
+    args = parse_args(argv)
+    logging.basicConfig(
+        level=logging.DEBUG if args.verbose else logging.INFO,
+        format="%(levelname)s: %(message)s",
+        stream=sys.stderr,
+    )
+    controller = IdlePowersaveController(
+        timeout_seconds=args.timeout,
+        allow_ac=args.ac,
+    )
+    if not controller.setup():
+        return 0
+    controller.run()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

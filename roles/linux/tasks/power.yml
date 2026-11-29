@@ -376,3 +376,115 @@
     ansible_facts['virtualization_role'] | default('') != 'guest' and
     power_thermald_unit.stat.exists and
     power_intel_cpu.rc | default(1) == 0)
+- name: Resolve UID for active user
+  ansible.builtin.command: id -u "{{ var_user }}"
+  register: linux_idle_powersave_uid
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when:
+    - var_user is defined
+    - var_user | length > 0
+- name: Stat user D-Bus socket for idle-powersave
+  ansible.builtin.stat:
+    path: "/run/user/{{ linux_idle_powersave_uid.stdout | trim }}/bus"
+  register: linux_idle_powersave_user_bus
+  when:
+    - var_user is defined
+    - var_user | length > 0
+    - linux_idle_powersave_uid.rc | default(1) == 0
+    - linux_idle_powersave_uid.stdout | default('') | trim | length > 0
+- name: Install idle-powersave script
+  ansible.builtin.copy:
+    src: idle-powersave
+    dest: /usr/local/bin/idle-powersave
+    mode: "0755"
+  notify: Restart idle-powersave
+  when: linux_idle_powersave_enabled | bool
+# yamllint disable rule:line-length
+- name: Install idle-powersave systemd user unit
+  ansible.builtin.copy:
+    content: |
+      [Unit]
+      Description=Hold power-saver profile while idle on battery
+      ConditionUser=!@system
+      PartOf=graphical-session.target
+      After=graphical-session.target
+
+      [Service]
+      Type=simple
+      ExecStart=/usr/local/bin/idle-powersave --timeout {{ linux_idle_powersave_timeout }}{{ ' --ac' if (linux_idle_powersave_on_ac | bool) else '' }}
+      Restart=on-failure
+      RestartSec=5s
+
+      [Install]
+      WantedBy=graphical-session.target
+    dest: /etc/systemd/user/idle-powersave.service
+    mode: "0644"
+  notify: Restart idle-powersave
+  when: linux_idle_powersave_enabled | bool
+# yamllint enable rule:line-length
+- name: Enable idle-powersave user service globally
+  ansible.builtin.systemd_service:
+    name: idle-powersave.service
+    enabled: true
+    scope: global
+  when: linux_idle_powersave_enabled | bool
+- name: Start idle-powersave user service in active session
+  ansible.builtin.systemd_service:
+    name: idle-powersave.service
+    state: started
+    daemon_reload: true
+    scope: user
+  become: true
+  become_user: "{{ var_user }}"
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ linux_idle_powersave_uid.stdout | trim }}"
+    DBUS_SESSION_BUS_ADDRESS: >-
+      unix:path=/run/user/{{ linux_idle_powersave_uid.stdout | trim }}/bus
+  when:
+    - linux_idle_powersave_enabled | bool
+    - var_user is defined
+    - var_user | length > 0
+    - linux_idle_powersave_user_bus.stat.exists | default(false)
+- name: Stat idle-powersave systemd user unit
+  ansible.builtin.stat:
+    path: /etc/systemd/user/idle-powersave.service
+  register: linux_idle_powersave_unit
+  when: not (linux_idle_powersave_enabled | bool)
+- name: Stop idle-powersave user service in active session
+  ansible.builtin.systemd_service:
+    name: idle-powersave.service
+    state: stopped
+    daemon_reload: true
+    scope: user
+  become: true
+  become_user: "{{ var_user }}"
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ linux_idle_powersave_uid.stdout | trim }}"
+    DBUS_SESSION_BUS_ADDRESS: >-
+      unix:path=/run/user/{{ linux_idle_powersave_uid.stdout | trim }}/bus
+  when:
+    - not (linux_idle_powersave_enabled | bool)
+    - linux_idle_powersave_unit.stat.exists | default(false)
+    - var_user is defined
+    - var_user | length > 0
+    - linux_idle_powersave_user_bus.stat.exists | default(false)
+- name: Disable idle-powersave user service globally
+  ansible.builtin.systemd_service:
+    name: idle-powersave.service
+    enabled: false
+    scope: global
+  when:
+    - not (linux_idle_powersave_enabled | bool)
+    - linux_idle_powersave_unit.stat.exists | default(false)
+- name: Remove idle-powersave systemd user unit
+  ansible.builtin.file:
+    path: /etc/systemd/user/idle-powersave.service
+    state: absent
+  when: not (linux_idle_powersave_enabled | bool)
+- name: Remove idle-powersave script
+  ansible.builtin.file:
+    path: /usr/local/bin/idle-powersave
+    state: absent
+  when: not (linux_idle_powersave_enabled | bool)
