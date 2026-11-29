@@ -48,6 +48,16 @@ performance_fs_inotify_max_user_instances: 1024
 # Configure transparent hugepage policies
 performance_configure_thp: true
 
+# Configure FlexiBLAS default backend to OpenMP-accelerated OpenBLAS
+performance_configure_flexiblas: true
+
+# Enable irqbalance on multi-core bare-metal hosts
+performance_enable_irqbalance: true
+
+# Configure DNF parallel downloads
+performance_configure_dnf: true
+performance_dnf_max_parallel_downloads: 10
+
 # List of legacy packages and their high-performance replacements
 performance_package_replacements:
   - old: zlib
@@ -62,3 +72,11 @@ performance_package_replacements:
     new: openblas
     requires_v3: false
     description: "Ensure optimized OpenBLAS backend is installed when reference BLAS is present"
+  - old: lapack
+    new: openblas-openmp
+    requires_v3: false
+    description: "Ensure OpenMP-accelerated OpenBLAS backend is installed when LAPACK is present"
+  - old: flexiblas
+    new: flexiblas-openblas-openmp
+    requires_v3: false
+    description: "Ensure OpenMP-accelerated OpenBLAS wrapper is installed when FlexiBLAS is present"

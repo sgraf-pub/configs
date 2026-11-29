@@ -35,6 +35,21 @@
   loop_control:
     label: "{{ item.old }} -> {{ item.new }}"
 
+- name: Configure FlexiBLAS to use OpenMP-accelerated OpenBLAS
+  community.general.ini_file:
+    path: /etc/flexiblasrc
+    section: default
+    option: default
+    value: OPENBLAS-OPENMP
+    mode: "0644"
+    create: false
+  when:
+    - performance_configure_flexiblas | bool
+    - ansible_facts.packages is defined
+    - >-
+      'flexiblas' in ansible_facts.packages
+      or 'flexiblas-netlib' in ansible_facts.packages
+
 - name: Ensure CPU microcode package is installed on bare-metal systems
   ansible.builtin.dnf:
     name: microcode_ctl
@@ -156,3 +171,35 @@
   ansible.builtin.file:
     path: /etc/tmpfiles.d/thp-shmem-advise.conf
     state: absent
+
+- name: Ensure irqbalance is installed on multi-core bare-metal hosts
+  ansible.builtin.dnf:
+    name: irqbalance
+    state: present
+    install_weak_deps: false
+  when:
+    - performance_enable_irqbalance | bool
+    - ansible_facts['virtualization_role'] | default('') != 'guest'
+    - (ansible_facts['processor_vcpus'] | default(1) | int) > 1
+
+- name: Ensure irqbalance service is enabled and running
+  ansible.builtin.systemd_service:
+    name: irqbalance.service
+    enabled: true
+    state: started
+  when:
+    - performance_enable_irqbalance | bool
+    - ansible_facts['virtualization_role'] | default('') != 'guest'
+    - (ansible_facts['processor_vcpus'] | default(1) | int) > 1
+
+- name: Configure DNF max_parallel_downloads
+  community.general.ini_file:
+    path: /etc/dnf/dnf.conf
+    section: main
+    option: max_parallel_downloads
+    value: "{{ performance_dnf_max_parallel_downloads | string }}"
+    no_extra_spaces: true
+    mode: "0644"
+  when:
+    - performance_configure_dnf | bool
+    - (performance_dnf_max_parallel_downloads | int) > 0
