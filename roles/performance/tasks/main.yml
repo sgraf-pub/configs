@@ -172,25 +172,74 @@
     path: /etc/tmpfiles.d/thp-shmem-advise.conf
     state: absent
 
-- name: Ensure irqbalance is installed on multi-core bare-metal hosts
-  ansible.builtin.dnf:
-    name: irqbalance
-    state: present
-    install_weak_deps: false
+- name: Configure irqbalance on multi-core bare-metal hosts
   when:
     - performance_enable_irqbalance | bool
     - ansible_facts['virtualization_role'] | default('') != 'guest'
     - (ansible_facts['processor_vcpus'] | default(1) | int) > 1
+  block:
+    - name: Ensure irqbalance is installed
+      ansible.builtin.dnf:
+        name: irqbalance
+        state: present
+        install_weak_deps: false
 
-- name: Ensure irqbalance service is enabled and running
+    - name: Ensure irqbalance drop-in directory exists
+      ansible.builtin.file:
+        path: /etc/systemd/system/irqbalance.service.d
+        state: directory
+        mode: "0755"
+
+    - name: Skip irqbalance while intel_lpmd is running
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/irqbalance.service.d/intel-lpmd.conf
+        mode: "0644"
+        content: |
+          [Unit]
+          After=intel_lpmd.service
+          # Checked by pid 1, outside irqbalance's sandbox. The cgroup exists
+          # only while intel_lpmd stayed up: hybrid CPU and a usable policy.
+          # Non-hybrid CPUs and no matching policy make it exit 2; systemd
+          # then removes the cgroup and irqbalance is allowed to start.
+          ConditionPathExists=!/sys/fs/cgroup/system.slice/intel_lpmd.service
+
+    - name: Let a notified intel_lpmd restart finish before deciding irqbalance
+      ansible.builtin.meta: flush_handlers
+
+    - name: Gather service facts
+      ansible.builtin.service_facts:
+
+    - name: Record whether intel_lpmd stayed running
+      ansible.builtin.set_fact:
+        performance_intel_lpmd_running: >-
+          {{
+            (ansible_facts.services['intel_lpmd.service'] | default({})).state
+            | default('') == 'running'
+          }}
+
+    - name: Enable irqbalance and run it only when intel_lpmd is not running
+      ansible.builtin.systemd_service:
+        name: irqbalance.service
+        enabled: true
+        daemon_reload: true
+        state: "{{ 'stopped' if (performance_intel_lpmd_running | bool) else 'started' }}"
+
+- name: Remove irqbalance intel_lpmd drop-in when irqbalance is not managed
+  ansible.builtin.file:
+    path: /etc/systemd/system/irqbalance.service.d/intel-lpmd.conf
+    state: absent
+  register: performance_irqbalance_dropin_removed
+  when: >
+    not (
+      performance_enable_irqbalance | bool
+      and ansible_facts['virtualization_role'] | default('') != 'guest'
+      and (ansible_facts['processor_vcpus'] | default(1) | int) > 1
+    )
+
+- name: Reload systemd after removing the irqbalance drop-in
   ansible.builtin.systemd_service:
-    name: irqbalance.service
-    enabled: true
-    state: started
-  when:
-    - performance_enable_irqbalance | bool
-    - ansible_facts['virtualization_role'] | default('') != 'guest'
-    - (ansible_facts['processor_vcpus'] | default(1) | int) > 1
+    daemon_reload: true
+  when: performance_irqbalance_dropin_removed is changed
 
 - name: Configure DNF max_parallel_downloads
   community.general.ini_file:

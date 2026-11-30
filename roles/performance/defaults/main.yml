@@ -51,7 +51,10 @@ performance_configure_thp: true
 # Configure FlexiBLAS default backend to OpenMP-accelerated OpenBLAS
 performance_configure_flexiblas: true
 
-# Enable irqbalance on multi-core bare-metal hosts
+# Install irqbalance on multi-core bare-metal hosts. The unit stays enabled,
+# but skips start while intel_lpmd is still running (hybrid CPU with a usable
+# policy). intel_lpmd exits on a non-hybrid CPU or when no policy matches, and
+# irqbalance starts in that case.
 performance_enable_irqbalance: true
 
 # Configure DNF parallel downloads
