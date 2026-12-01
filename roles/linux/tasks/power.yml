@@ -488,3 +488,74 @@
     path: /usr/local/bin/idle-powersave
     state: absent
   when: not (linux_idle_powersave_enabled | bool)
+- name: Ensure custom ThinkPad X270 TuneD profile directories exist
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0755"
+  loop:
+    - /etc/tuned/profiles/x270-balanced
+    - /etc/tuned/profiles/x270-balanced-battery
+  loop_control:
+    label: "{{ item }}"
+  when: ansible_facts['product_name'] | default('') == '20HMS1FC02' or ansible_facts['nodename'] | default('') == 'x270'
+- name: Deploy ThinkPad X270 x270-balanced TuneD profile
+  ansible.builtin.copy:
+    content: |
+      [main]
+      summary=Balanced profile with HWP dynamic boost for ThinkPad X270
+      include=balanced
+
+      [sysfs]
+      /sys/devices/system/cpu/intel_pstate/hwp_dynamic_boost=1
+    dest: /etc/tuned/profiles/x270-balanced/tuned.conf
+    mode: "0644"
+  notify:
+    - Restart tuned
+    - Restart tuned-ppd
+  when: ansible_facts['product_name'] | default('') == '20HMS1FC02' or ansible_facts['nodename'] | default('') == 'x270'
+- name: Deploy ThinkPad X270 x270-balanced-battery TuneD profile
+  ansible.builtin.copy:
+    content: |
+      [main]
+      summary=Balanced battery profile with balance_performance EPP and HWP dynamic boost for ThinkPad X270
+      include=balanced-battery
+
+      [cpu]
+      energy_performance_preference=balance_performance
+
+      [sysfs]
+      /sys/devices/system/cpu/intel_pstate/hwp_dynamic_boost=1
+    dest: /etc/tuned/profiles/x270-balanced-battery/tuned.conf
+    mode: "0644"
+  notify:
+    - Restart tuned
+    - Restart tuned-ppd
+  when: ansible_facts['product_name'] | default('') == '20HMS1FC02' or ansible_facts['nodename'] | default('') == 'x270'
+- name: Stat tuned-ppd configuration
+  ansible.builtin.stat:
+    path: /etc/tuned/ppd.conf
+  register: linux_tuned_ppd_conf
+  when: ansible_facts['product_name'] | default('') == '20HMS1FC02' or ansible_facts['nodename'] | default('') == 'x270'
+- name: Configure custom balanced profiles in tuned-ppd
+  community.general.ini_file:
+    path: /etc/tuned/ppd.conf
+    section: "{{ item.section }}"
+    option: "{{ item.option }}"
+    value: "{{ item.value }}"
+    no_extra_spaces: true
+    mode: "0644"
+    create: false
+  loop:
+    - section: profiles
+      option: balanced
+      value: x270-balanced
+    - section: battery
+      option: balanced
+      value: x270-balanced-battery
+  loop_control:
+    label: "[{{ item.section }}] {{ item.option }}={{ item.value }}"
+  notify: Restart tuned-ppd
+  when:
+    - ansible_facts['product_name'] | default('') == '20HMS1FC02' or ansible_facts['nodename'] | default('') == 'x270'
+    - linux_tuned_ppd_conf.stat.exists | default(false)
