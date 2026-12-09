@@ -28,11 +28,11 @@
   become_user: "{{ var_user }}"
   when: google_chrome_system_desktop.stat.exists
 
-- name: Modify Exec lines in Google Chrome desktop entry
+- name: Remove accelerated video encoder from Google Chrome desktop entry
   ansible.builtin.replace:
     path: "{{ var_home }}/.local/share/applications/google-chrome.desktop"
-    regexp: '^(Exec=/usr/bin/google-chrome-stable)(?!.*--enable-features=AcceleratedVideoEncoder)(.*)$'
-    replace: '\1 --enable-features=AcceleratedVideoEncoder\2'
+    regexp: '^(Exec=/usr/bin/google-chrome-stable.*?) --enable-features=AcceleratedVideoEncoder(.*)$'
+    replace: '\1\2'
   become: true
   become_user: "{{ var_user }}"
   when: google_chrome_system_desktop.stat.exists or google_chrome_user_desktop.stat.exists
