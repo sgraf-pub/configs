@@ -9,6 +9,10 @@
     name: tuned-ppd.service
     state: restarted
 
+- name: Apply hwp_dynamic_boost tmpfile
+  ansible.builtin.command: systemd-tmpfiles --create /etc/tmpfiles.d/hwp-dynamic-boost.conf
+  changed_when: true
+
 - name: Reload udev
   ansible.builtin.shell: udevadm control --reload-rules && udevadm trigger
 
