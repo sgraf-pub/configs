@@ -8,13 +8,10 @@
 - name: Set timezone
   community.general.timezone:
     name: "Europe/Prague"
-- name: Enable IPv6 ndisc notify
-  ansible.builtin.copy:
-    content: |
-      net.ipv6.conf.all.ndisc_notify = 1
-      net.ipv6.conf.default.ndisc_notify = 1
-    dest: /etc/sysctl.d/ndisc_notify.conf
-    mode: "0644"
+- name: Remove IPv6 ndisc notify sysctl config
+  ansible.builtin.file:
+    path: /etc/sysctl.d/ndisc_notify.conf
+    state: absent
 - name: Do not enable BT at boot
   community.general.ini_file:
     path: /etc/bluetooth/main.conf
