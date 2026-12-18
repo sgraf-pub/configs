@@ -141,7 +141,6 @@
     - /etc/sysctl.d/10-map-count.conf
     - /etc/sysctl.d/inotify.conf
     - /etc/tmpfiles.d/thp.conf
-    - /etc/tmpfiles.d/thp-shmem-advise.conf
 
 - name: Configure irqbalance on multi-core bare-metal hosts
   when:

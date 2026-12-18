@@ -20,15 +20,6 @@
     value: "false"
     no_extra_spaces: true
     mode: "0644"
-- name: Remove disk I/O scheduler udev rule
-  ansible.builtin.file:
-    path: /etc/udev/rules.d/60-iosched.rules
-    state: absent
-  notify: Reload udev
-- name: Remove dnf5daemon-server service override directory
-  ansible.builtin.file:
-    path: /etc/systemd/system/dnf5daemon-server.service.d
-    state: absent
 - name: Disable weak dependencies in dnf config
   community.general.ini_file:
     path: /etc/dnf/dnf.conf

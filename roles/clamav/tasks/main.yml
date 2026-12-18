@@ -22,11 +22,6 @@
     groups: virusgroup
     append: true
 
-- name: Remove custom clamd tmpfiles override if present
-  ansible.builtin.file:
-    path: /etc/tmpfiles.d/clamd.scan.conf
-    state: absent
-
 - name: Ensure /run/clamd.scan directory exists
   ansible.builtin.file:
     path: /run/clamd.scan

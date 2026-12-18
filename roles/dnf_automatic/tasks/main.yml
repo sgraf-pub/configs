@@ -53,23 +53,3 @@
     dest: /etc/dconf/db/local.d/00-gnome-software
     mode: "0644"
   notify: Update dconf database
-
-- name: Stop and disable legacy flatpak and fwupd services and timers
-  ansible.builtin.systemd_service:
-    name: "{{ item }}"
-    state: stopped
-    enabled: false
-  loop:
-    - flatpak-update.timer
-    - flatpak-update.service
-    - fwupd-refresh.timer
-  failed_when: false
-
-- name: Remove legacy flatpak-update service and timer files
-  ansible.builtin.file:
-    path: "{{ item }}"
-    state: absent
-  loop:
-    - /etc/systemd/system/flatpak-update.service
-    - /etc/systemd/system/flatpak-update.timer
-  notify: Reload systemd

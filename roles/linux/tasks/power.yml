@@ -68,12 +68,6 @@
     dest: /etc/NetworkManager/conf.d/99-wifi-powersave.conf
     mode: "0644"
   notify: Reload NetworkManager
-- name: Remove ineffective UCSI udev ignore rule
-  ansible.builtin.file:
-    path: /etc/udev/rules.d/99-ignore-ucsi-psy.rules
-    state: absent
-  notify: Reload udev
-  when: ansible_facts['product_name'] | default('') == 'NUC15CRSU9'
 - name: Unbind ucsi_acpi after the display is up
   ansible.builtin.copy:
     content: |
@@ -139,10 +133,6 @@
     mode: "0644"
   notify: Restart intel_lpmd
   when: ansible_facts['product_name'] | default('') == '21KDS27P0G'
-- name: Remove PCIe ASPM powersave policy override
-  ansible.builtin.file:
-    path: /etc/tmpfiles.d/aspm-powersave.conf
-    state: absent
 - name: Configure Intel RAPL PL1 power limit
   ansible.builtin.copy:
     content: "w /sys/class/powercap/intel-rapl/intel-rapl:0/constraint_0_power_limit_uw - - - - 10000000\n"
