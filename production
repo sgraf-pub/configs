@@ -2,6 +2,3 @@
 
 [laptop]
 localhost ansible_connection=local
-
-[generic]
-localhost

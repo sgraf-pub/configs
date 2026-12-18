@@ -1,3 +1,0 @@
----
-- name: Rebuild initramfs
-  ansible.builtin.command: dracut --force -I /etc/crypttab # noqa: no-changed-when
