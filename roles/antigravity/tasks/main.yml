@@ -5,7 +5,7 @@
 
 - name: Check installed Antigravity binary
   ansible.builtin.stat:
-    path: "{{ antigravity_install_dir }}/antigravity"
+    path: "{{ antigravity_install_dir }}/{{ antigravity_binary_name }}"
   register: antigravity_installed_bin_stat
   check_mode: false
 
@@ -162,12 +162,12 @@
 
     - name: Check staged Antigravity binary
       ansible.builtin.stat:
-        path: "{{ antigravity_install_dir }}.staging/antigravity"
+        path: "{{ antigravity_install_dir }}.staging/{{ antigravity_binary_name }}"
       register: antigravity_staging_bin_stat
 
     - name: Fail if staged Antigravity binary is missing
       ansible.builtin.fail:
-        msg: "Extracted tarball did not contain expected binary at {{ antigravity_install_dir }}.staging/antigravity"
+        msg: "Extracted tarball did not contain expected binary at {{ antigravity_install_dir }}.staging/{{ antigravity_binary_name }}"
       when: not ansible_check_mode and not antigravity_staging_bin_stat.stat.exists
 
     - name: Write version marker in staging directory
@@ -231,7 +231,7 @@
 
 - name: Create symlink in /usr/local/bin
   ansible.builtin.file:
-    src: "{{ antigravity_install_dir }}/antigravity"
+    src: "{{ antigravity_install_dir }}/{{ antigravity_binary_name }}"
     dest: "{{ antigravity_bin }}"
     state: link
 

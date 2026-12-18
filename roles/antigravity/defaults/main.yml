@@ -23,8 +23,9 @@ antigravity_force_update: false
 # Path to the downloaded tarball (used when antigravity_use_local_tarball is true)
 antigravity_tarball: "{{ var_home }}/Downloads/Antigravity.tar.gz"
 
-# Installation directory and version marker
+# Installation directory, binary name, and version marker
 antigravity_install_dir: /opt/antigravity
+antigravity_binary_name: antigravity-app
 antigravity_version_file: "{{ antigravity_install_dir }}/.version"
 
 # Symlink target
