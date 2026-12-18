@@ -13,9 +13,7 @@
     value: "{{ item.value }}"
     mode: "0644"
   loop:
-    - { option: download_updates, value: "yes" }
     - { option: apply_updates, value: "yes" }
-    - { option: reboot, value: "never" }
     - { option: network_online_timeout, value: "300" }
 
 - name: Enable and start dnf-automatic.timer
@@ -37,19 +35,8 @@
     mode: "0644"
   notify: Reload systemd
 
-- name: Ensure /etc/dconf/db/local.d directory exists
+- name: Remove redundant GNOME Software dconf overrides
   ansible.builtin.file:
-    path: /etc/dconf/db/local.d
-    state: directory
-    mode: "0755"
-
-- name: Configure GNOME Software update settings
-  ansible.builtin.copy:
-    content: |
-      [org/gnome/software]
-      download-updates=true
-      download-updates-notify=true
-      allow-updates=true
-    dest: /etc/dconf/db/local.d/00-gnome-software
-    mode: "0644"
+    path: /etc/dconf/db/local.d/00-gnome-software
+    state: absent
   notify: Update dconf database

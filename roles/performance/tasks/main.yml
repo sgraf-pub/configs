@@ -50,16 +50,6 @@
       'flexiblas' in ansible_facts.packages
       or 'flexiblas-netlib' in ansible_facts.packages
 
-- name: Ensure CPU microcode package is installed on bare-metal systems
-  ansible.builtin.dnf:
-    name: microcode_ctl
-    state: present
-    install_weak_deps: false
-  when:
-    - ansible_facts['architecture'] == 'x86_64'
-    - performance_ensure_microcode | bool
-    - ansible_facts['virtualization_role'] | default('') != 'guest'
-
 - name: Ensure pigz is installed
   ansible.builtin.dnf:
     name: pigz
@@ -97,13 +87,10 @@
     mode: "0644"
   when: performance_enable_zstd_multithreading | bool
 
-- name: Set dracut image compression
-  ansible.builtin.copy:
-    content: |
-      compress="zstd -1 -T0 -q"
-    dest: /etc/dracut.conf.d/compress.conf
-    mode: "0644"
-  when: performance_dracut_compression | bool
+- name: Remove redundant dracut compression config
+  ansible.builtin.file:
+    path: /etc/dracut.conf.d/compress.conf
+    state: absent
 
 - name: Set zram size
   community.general.ini_file:

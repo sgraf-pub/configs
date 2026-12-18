@@ -22,36 +22,6 @@
     name: "alias.remotebranch"
     scope: global
     value: "for-each-ref --format='%(refname:short) <- %(upstream:short)' refs/heads"
-- name: Set git color.ui
-  community.general.git_config:
-    name: "color.ui"
-    scope: global
-    value: "true"
-- name: Set git color.branch
-  community.general.git_config:
-    name: "color.branch"
-    scope: global
-    value: "true"
-- name: Set git color.diff
-  community.general.git_config:
-    name: "color.diff"
-    scope: global
-    value: "true"
-- name: Set git color.interactive
-  community.general.git_config:
-    name: "color.interactive"
-    scope: global
-    value: "true"
-- name: Set git color.status
-  community.general.git_config:
-    name: "color.status"
-    scope: global
-    value: "true"
-- name: Set git color.ui
-  community.general.git_config:
-    name: "color.ui"
-    scope: global
-    value: "true"
 - name: Set git core.editor
   community.general.git_config:
     name: "core.editor"
@@ -62,31 +32,26 @@
     name: "transfer.fsckobjects"
     scope: global
     value: "true"
-- name: Set git fetch.fsckobjects
-  community.general.git_config:
-    name: "fetch.fsckobjects"
-    scope: global
-    value: "true"
-- name: Set git receive.fsckobjects
-  community.general.git_config:
-    name: "receive.fsckobjects"
-    scope: global
-    value: "true"
 - name: Set git diff.noprefix
   community.general.git_config:
     name: "diff.noprefix"
     scope: global
     value: "true"
-- name: Enable core.preloadIndex
+- name: Unset redundant default git config options
   community.general.git_config:
-    name: "core.preloadIndex"
+    name: "{{ item }}"
     scope: global
-    value: "true"
-- name: Enable gc.auto
-  community.general.git_config:
-    name: "gc.auto"
-    scope: global
-    value: "6700"
+    state: absent
+  loop:
+    - color.ui
+    - color.branch
+    - color.diff
+    - color.interactive
+    - color.status
+    - fetch.fsckobjects
+    - receive.fsckobjects
+    - core.preloadIndex
+    - gc.auto
 #
 # Git identity and SSH commit signing
 #

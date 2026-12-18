@@ -20,12 +20,6 @@
   ansible.builtin.systemd_service:
     daemon_reload: true
 
-- name: Restart thermald
-  ansible.builtin.systemd_service:
-    name: thermald.service
-    state: restarted
-    daemon_reload: true
-
 - name: Restart idle-powersave
   ansible.builtin.systemd_service:
     name: idle-powersave.service
