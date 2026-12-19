@@ -67,3 +67,43 @@ Keep the parent session for orchestration, planning, spec review, and checking t
 ## Constraints
 - An implementation subagent matches existing style, keeps the diff limited to the task, and reports what changed and how it was checked.
 - A documentation or test subagent follows the project's existing test and documentation style, and reports what it added and how it ran the tests.
+
+---
+
+# Rule: Isolated Project Environments
+
+## Intent
+Never pollute the host system Python or global package directories when developing, testing, or running tools.
+
+## Instructions
+1. Use a project-local isolated environment for dependencies and tooling (`.venv/` for Python, or the language's local/container equivalent). Create `.venv/` if missing and ensure `.venv/` is in `.gitignore`.
+2. Invoke environment binaries directly (e.g., `.venv/bin/python -m ...`) rather than relying on global installs.
+3. When bootstrapping a new Python project, install verification tools (`ruff`, `mypy`, `bandit`, `pip-audit`) inside `.venv/` while keeping them separate from runtime dependencies (e.g., in `requirements-dev.txt` or `[project.optional-dependencies]`).
+
+## Constraints
+- Do not install project packages globally (`pip install` outside a venv, `sudo pip`, or `--break-system-packages`).
+- Use system package managers only when an external non-language binary is required (e.g., `poppler-utils`) and document it.
+
+---
+
+# Rule: Testing, SAST, and SCA Verification
+
+## Intent
+Every non-throwaway tool, library, or script ships with automated offline tests and passes static analysis, security (SAST), and dependency (SCA) checks before completion.
+
+## Instructions
+1. **Follow project overrides first**: if the repository defines commands in `AGENTS.md`, `Makefile`, `pyproject.toml`, or CI config, run that suite.
+2. **Write offline tests**: when creating or modifying a project tool or script (excluding one-off scripts in `.agent_scratch/`), add or update unit tests under `tests/`. Mock network calls, subprocesses, and external I/O so tests run offline.
+3. **Run the full verification suite after edits** (inside the isolated environment):
+   - **Python defaults**:
+     - Tests: `.venv/bin/python -m unittest discover -s tests -v` (or `pytest` if the project uses it)
+     - Lint & format: `.venv/bin/python -m ruff check` and `.venv/bin/python -m ruff format --check`
+     - Type check: `.venv/bin/python -m mypy`
+     - SAST: `.venv/bin/python -m bandit -r <source_paths>`
+     - SCA (whenever dependencies or manifests/lockfiles change, or when auditing a project): `.venv/bin/python -m pip_audit -r requirements.txt` (or `pip_audit` against the environment/manifest)
+   - **Other languages**: run the stack's standard test runner, linter/formatter, SAST (e.g., `shellcheck` for shell scripts, `ansible-lint` for Ansible), and SCA (`npm audit`, `cargo audit`, etc.).
+4. Fix all reported test, lint, type, SAST, and actionable SCA findings before finishing.
+
+## Constraints
+- Do not claim verification passed unless all checks ran after the final edit with zero failures.
+- If a check cannot run (for example, `pip_audit` has no network access or a tool is missing), report the exact gap rather than skipping silently.
