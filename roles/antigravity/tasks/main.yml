@@ -270,3 +270,8 @@
     mode: "0644"
   become: true
   become_user: "{{ var_user }}"
+
+- name: Install gitleaks package
+  ansible.builtin.dnf:
+    name: gitleaks
+    state: present

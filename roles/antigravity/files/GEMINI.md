@@ -107,3 +107,23 @@ Every non-throwaway tool, library, or script ships with automated offline tests 
 ## Constraints
 - Do not claim verification passed unless all checks ran after the final edit with zero failures.
 - If a check cannot run (for example, `pip_audit` has no network access or a tool is missing), report the exact gap rather than skipping silently.
+
+---
+
+# Rule: Secret Scanning and Pre-Commit Hooks
+
+## Intent
+Prevent accidental commits or pushes of API keys, tokens, passwords, private keys, or credential files.
+
+## Instructions
+1. **Check for sensitive files before staging**: inspect `git status` and ensure `.env*`, `*.pem`, `*.key`, private SSH keys, credential/token JSON files, and local secret configs are never staged and are listed in `.gitignore`.
+2. **Run a secret scanner before `git commit` or `git push`**:
+   - Primary tool: run `gitleaks git --staged --redact` (or `gitleaks dir --redact .` before staging).
+   - If `gitleaks` is unavailable, check for `detect-secrets` in `.venv/`; if neither is installed, inspect `git diff --cached` and untracked files manually and note in your reply that no automated secret scanner was available.
+3. **Offer pre-commit hook setup when missing**: when initializing a repository or preparing a commit/push, check whether a secret-scanning pre-commit hook exists (`.pre-commit-config.yaml` or `.git/hooks/pre-commit`). If neither is configured, offer once to set one up (either a local `.git/hooks/pre-commit` calling `gitleaks git --pre-commit --staged --redact`, or `.pre-commit-config.yaml` if the repo uses `pre-commit`).
+4. **Use placeholders and env vars**: keep secrets in environment variables or untracked local config; use dummy values (e.g. `test-token-placeholder`) in tests and docs.
+
+## Constraints
+- Never commit or push if a real or likely secret is detected.
+- Never print raw secret values in command output or responses (always pass `--redact` where supported).
+- Never install git hooks or add `.pre-commit-config.yaml` without asking the user first.
