@@ -34,9 +34,3 @@
     dest: /etc/systemd/system/dnf-makecache.service.d/wait-network.conf
     mode: "0644"
   notify: Reload systemd
-
-- name: Remove redundant GNOME Software dconf overrides
-  ansible.builtin.file:
-    path: /etc/dconf/db/local.d/00-gnome-software
-    state: absent
-  notify: Update dconf database

@@ -87,11 +87,6 @@
     mode: "0644"
   when: performance_enable_zstd_multithreading | bool
 
-- name: Remove redundant dracut compression config
-  ansible.builtin.file:
-    path: /etc/dracut.conf.d/compress.conf
-    state: absent
-
 - name: Set zram size
   community.general.ini_file:
     path: /etc/systemd/zram-generator.conf
@@ -118,16 +113,6 @@
     dest: /etc/sysctl.d/swappiness.conf
     mode: "0644"
   when: performance_configure_swappiness | bool
-
-- name: Remove obsolete sysctl and tmpfiles drop-ins
-  ansible.builtin.file:
-    path: "{{ item }}"
-    state: absent
-  loop:
-    - /etc/sysctl.d/tcp_congestion_control.conf
-    - /etc/sysctl.d/10-map-count.conf
-    - /etc/sysctl.d/inotify.conf
-    - /etc/tmpfiles.d/thp.conf
 
 - name: Configure irqbalance on multi-core bare-metal hosts
   when:

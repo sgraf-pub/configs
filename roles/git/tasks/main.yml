@@ -37,21 +37,6 @@
     name: "diff.noprefix"
     scope: global
     value: "true"
-- name: Unset redundant default git config options
-  community.general.git_config:
-    name: "{{ item }}"
-    scope: global
-    state: absent
-  loop:
-    - color.ui
-    - color.branch
-    - color.diff
-    - color.interactive
-    - color.status
-    - fetch.fsckobjects
-    - receive.fsckobjects
-    - core.preloadIndex
-    - gc.auto
 #
 # Git identity and SSH commit signing
 #
