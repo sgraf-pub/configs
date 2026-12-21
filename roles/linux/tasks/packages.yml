@@ -35,6 +35,7 @@
       - mmv
       - mozilla-openh264
       - ncdu
+      - nodejs-npm
       - powertop
       - pwgen
       - remove-retired-packages
