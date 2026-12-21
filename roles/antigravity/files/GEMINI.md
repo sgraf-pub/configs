@@ -96,7 +96,7 @@ Every non-throwaway tool, library, or script ships with automated offline tests 
 2. **Write offline tests**: when creating or modifying a project tool or script (excluding one-off scripts in `.agent_scratch/`), add or update unit tests under `tests/`. Mock network calls, subprocesses, and external I/O so tests run offline.
 3. **Run the full verification suite after edits** (inside the isolated environment):
    - **Python defaults**:
-     - Tests: `.venv/bin/python -m unittest discover -s tests -v` (or `pytest` if the project uses it)
+     - Tests: use the project's runner when it already defines one. Otherwise run `.venv/bin/python -m pytest` when the project depends on pytest or configures it (`pytest.ini`, `[tool.pytest]` in `pyproject.toml`, or tests that import `pytest`). Otherwise run `.venv/bin/python -m unittest discover -s tests -v`.
      - Lint & format: `.venv/bin/python -m ruff check` and `.venv/bin/python -m ruff format --check`
      - Type check: `.venv/bin/python -m mypy`
      - SAST: `.venv/bin/python -m bandit -r <source_paths>`
