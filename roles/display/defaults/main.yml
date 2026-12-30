@@ -1,2 +1,8 @@
 ---
 display_console_font: ter-v24b
+display_ptyxis_use_system_font: false
+display_ptyxis_font_name: "Adwaita Mono Bold 11"
+display_ptyxis_palette: linux
+display_ptyxis_bold_is_bright: true
+display_ptyxis_fallback_profile_uuid: "11111111-1111-4111-8111-111111111111"
+display_mc_skin: default

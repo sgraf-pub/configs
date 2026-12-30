@@ -13,3 +13,121 @@
     line: "FONT={{ display_console_font }}"
     create: true
     mode: "0644"
+
+- name: Check if Ptyxis is installed
+  ansible.builtin.stat:
+    path: /usr/bin/ptyxis
+  register: display_ptyxis_bin
+
+- name: Configure Ptyxis terminal appearance
+  when:
+    - display_ptyxis_bin.stat.exists
+    - var_user is defined
+    - var_user | length > 0
+  become: true
+  become_user: "{{ var_user }}"
+  block:
+    - name: Read Ptyxis default profile UUID
+      community.general.dconf:
+        key: /org/gnome/Ptyxis/default-profile-uuid
+        state: read
+      register: display_ptyxis_default_uuid
+
+    - name: Read Ptyxis profile UUID list
+      community.general.dconf:
+        key: /org/gnome/Ptyxis/profile-uuids
+        state: read
+      register: display_ptyxis_profile_uuids
+
+    - name: Resolve active Ptyxis profile UUID
+      ansible.builtin.set_fact:
+        display_ptyxis_parsed_default_uuid: >-
+          {{
+            (display_ptyxis_default_uuid.value | default('', true) | string)
+            | regex_replace("^'(.*)'$", "\1")
+          }}
+        display_ptyxis_existing_uuids: >-
+          {{
+            (display_ptyxis_profile_uuids.value | default('', true) | string)
+            | regex_findall("'([^']+)'")
+          }}
+
+    - name: Set effective Ptyxis profile UUID
+      ansible.builtin.set_fact:
+        display_ptyxis_active_uuid: >-
+          {{
+            display_ptyxis_parsed_default_uuid
+            if (display_ptyxis_parsed_default_uuid | length > 0)
+            else (
+              display_ptyxis_existing_uuids[0]
+              if (display_ptyxis_existing_uuids | length > 0)
+              else display_ptyxis_fallback_profile_uuid
+            )
+          }}
+
+    - name: Ensure active Ptyxis profile UUID is registered
+      community.general.dconf:
+        key: /org/gnome/Ptyxis/profile-uuids
+        value: >-
+          {{
+            (display_ptyxis_existing_uuids + [display_ptyxis_active_uuid])
+            | to_json
+            | replace('"', "'")
+          }}
+        state: present
+      when: display_ptyxis_active_uuid not in display_ptyxis_existing_uuids
+
+    - name: Ensure Ptyxis default profile UUID is set
+      community.general.dconf:
+        key: /org/gnome/Ptyxis/default-profile-uuid
+        value: "'{{ display_ptyxis_active_uuid }}'"
+        state: present
+      when: display_ptyxis_parsed_default_uuid | length == 0
+
+    - name: Disable Ptyxis system font override
+      community.general.dconf:
+        key: /org/gnome/Ptyxis/use-system-font
+        value: "{{ display_ptyxis_use_system_font }}"
+        state: present
+
+    - name: Set Ptyxis font
+      community.general.dconf:
+        key: /org/gnome/Ptyxis/font-name
+        value: "'{{ display_ptyxis_font_name }}'"
+        state: present
+
+    - name: Set Ptyxis profile palette
+      community.general.dconf:
+        key: "/org/gnome/Ptyxis/Profiles/{{ display_ptyxis_active_uuid }}/palette"
+        value: "'{{ display_ptyxis_palette }}'"
+        state: present
+
+    - name: Enable bold-is-bright on Ptyxis profile
+      community.general.dconf:
+        key: "/org/gnome/Ptyxis/Profiles/{{ display_ptyxis_active_uuid }}/bold-is-bright"
+        value: "{{ display_ptyxis_bold_is_bright }}"
+        state: present
+
+- name: Configure Midnight Commander default skin
+  when:
+    - var_user is defined
+    - var_user | length > 0
+    - var_home is defined
+    - var_home | length > 0
+  become: true
+  become_user: "{{ var_user }}"
+  block:
+    - name: Ensure Midnight Commander config directory exists
+      ansible.builtin.file:
+        path: "{{ var_home }}/.config/mc"
+        state: directory
+        mode: "0755"
+
+    - name: Set Midnight Commander skin
+      community.general.ini_file:
+        path: "{{ var_home }}/.config/mc/ini"
+        section: Midnight-Commander
+        option: skin
+        value: "{{ display_mc_skin }}"
+        no_extra_spaces: true
+        mode: "0644"
