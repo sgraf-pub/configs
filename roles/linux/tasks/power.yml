@@ -113,11 +113,10 @@
     mode: "0644"
   notify: Restart intel_lpmd
   when: ansible_facts['product_name'] | default('') == '21KDS27P0G'
-- name: Configure Intel RAPL PL1 power limit
-  ansible.builtin.copy:
-    content: "w /sys/class/powercap/intel-rapl/intel-rapl:0/constraint_0_power_limit_uw - - - - 10000000\n"
-    dest: /etc/tmpfiles.d/rapl-pl1.conf
-    mode: "0644"
+- name: Remove Intel RAPL PL1 power limit configuration
+  ansible.builtin.file:
+    path: /etc/tmpfiles.d/rapl-pl1.conf
+    state: absent
   when: ansible_facts['product_name'] | default('') == 'StarLite'
 - name: Enable Intel P-state HWP dynamic boost
   ansible.builtin.copy:
