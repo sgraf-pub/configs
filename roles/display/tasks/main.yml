@@ -108,7 +108,12 @@
         value: "{{ display_ptyxis_bold_is_bright }}"
         state: present
 
-- name: Configure Midnight Commander default skin
+- name: Check if Midnight Commander is installed
+  ansible.builtin.stat:
+    path: /usr/bin/mc
+  register: display_mc_bin
+
+- name: Configure Midnight Commander
   when:
     - var_user is defined
     - var_user | length > 0
@@ -131,3 +136,18 @@
         value: "{{ display_mc_skin }}"
         no_extra_spaces: true
         mode: "0644"
+
+    - name: Ensure local applications directory exists
+      ansible.builtin.file:
+        path: "{{ var_home }}/.local/share/applications"
+        state: directory
+        mode: "0755"
+      when: display_mc_bin.stat.exists
+
+    - name: Install Midnight Commander desktop entry
+      ansible.builtin.copy:
+        src: mc.desktop
+        dest: "{{ var_home }}/.local/share/applications/mc.desktop"
+        mode: "0644"
+      when: display_mc_bin.stat.exists
+      notify: Update desktop database

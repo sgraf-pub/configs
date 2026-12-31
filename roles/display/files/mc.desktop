@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Midnight Commander
+GenericName=File Manager
+Comment=Visual file manager
+Icon=system-file-manager
+Exec=mc
+Terminal=true
+Categories=System;FileTools;FileManager;ConsoleOnly;
+Keywords=mc;file;manager;midnight;commander;console;
