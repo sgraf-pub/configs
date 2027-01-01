@@ -143,9 +143,14 @@ Avoid triggering `429` rate limits, quota exhaustion, or network-wide IP CAPTCHA
    - Reuse and cache results already fetched in the session instead of re-querying the same resource.
    - Use batch endpoints where supported rather than many individual calls.
 4. **Pace requests and avoid bursts**: Execute multi-step API calls sequentially with pacing/throttling rather than launching parallel subagents or tight loops against the same external service. When an API or CLI does not expose remaining-quota headers, pace calls conservatively.
-5. **Back off immediately on throttling**: At the first `429`, `503`, rate-limit notice, or CAPTCHA/bot check, stop issuing new requests immediately. Respect `Retry-After` (or use exponential backoff with jitter in code), and if interactive CLI/plugin calls are already waiting on quota, stop and report progress to the user instead of continuing to burn quota or IP reputation.
+5. **Back off and auto-resume on short rate-limit cooldowns**:
+   - **CAPTCHA / bot check**: Stop immediately and report the block to the user. Never attempt to wait out or bypass a CAPTCHA.
+   - **Rate limit (`429`, `503`, or quota cooldown)**: Stop issuing requests immediately, add **1 minute (60 s)** of extra buffer to the stated wait time or `Retry-After` duration (e.g., a 1-minute wait becomes `1 + 1 = 2 minutes` / `120` s; if no duration is stated, default to `120` s), and schedule a one-shot timer via the `schedule` tool (`DurationSeconds`) — never a shell `sleep` — then end your turn so you wake up and resume automatically without making the user track the time.
+   - **In code/scripts**: Respect `Retry-After` (plus safety margin) or use exponential backoff with jitter.
+   - **Repeated or long-term blocks**: If throttling recurs immediately after resuming (more than 2 cooldown waits in one task) or the quota reset is hours/days away, stop and report progress to the user instead of continuing to burn quota or IP reputation.
 
 ## Constraints
 - Never exceed the 80% budget ceiling when rate limits or remaining-quota headers are known.
 - Never fan out parallel calls or tight retry loops against a rate-limited or IP-reputation-sensitive service.
-- Never attempt to work around, bypass, or wait through repeated rate-limit/CAPTCHA blocks.
+- Never make the user manually count down a short rate-limit cooldown when `schedule` can auto-resume after `cooldown + 60s`.
+- Never attempt to work around, bypass, or wait out CAPTCHAs or repeated consecutive rate-limit blocks.
