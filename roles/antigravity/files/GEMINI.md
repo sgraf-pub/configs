@@ -127,3 +127,25 @@ Prevent accidental commits or pushes of API keys, tokens, passwords, private key
 - Never commit or push if a real or likely secret is detected.
 - Never print raw secret values in command output or responses (always pass `--redact` where supported).
 - Never install git hooks or add `.pre-commit-config.yaml` without asking the user first.
+
+---
+
+# Rule: API Rate Limits and Quota Headroom
+
+## Intent
+Avoid triggering `429` rate limits, quota exhaustion, or network-wide IP CAPTCHAs when calling external APIs, CLIs, or plugins (such as `gdrive`).
+
+## Instructions
+1. **Check limits and headers**: Before running multi-call workflows or writing API clients, check the API's documented rate limits/quotas and inspect rate-limit headers when exposed (`Retry-After`, `X-RateLimit-Remaining`, `RateLimit-Remaining`, `X-RateLimit-Reset`).
+2. **Cap usage at 80% of the limit**: Keep sustained request rates, batch sizes, and scripted throughput at or below **80%** of the known per-minute/per-hour/per-day limit (leaving at least 20% headroom for retries, shared accounts, and other devices on the same IP).
+3. **Minimize and bound queries**:
+   - Prefer targeted queries, field filters, and explicit result caps (e.g., `gdrive readonly ls --max N`, `gdrive readonly search`, `gdrive readonly capabilities --filter ...`) over unbounded listings or recursive traversals (`tree`, `audit-permissions`).
+   - Reuse and cache results already fetched in the session instead of re-querying the same resource.
+   - Use batch endpoints where supported rather than many individual calls.
+4. **Pace requests and avoid bursts**: Execute multi-step API calls sequentially with pacing/throttling rather than launching parallel subagents or tight loops against the same external service. When an API or CLI does not expose remaining-quota headers, pace calls conservatively.
+5. **Back off immediately on throttling**: At the first `429`, `503`, rate-limit notice, or CAPTCHA/bot check, stop issuing new requests immediately. Respect `Retry-After` (or use exponential backoff with jitter in code), and if interactive CLI/plugin calls are already waiting on quota, stop and report progress to the user instead of continuing to burn quota or IP reputation.
+
+## Constraints
+- Never exceed the 80% budget ceiling when rate limits or remaining-quota headers are known.
+- Never fan out parallel calls or tight retry loops against a rate-limited or IP-reputation-sensitive service.
+- Never attempt to work around, bypass, or wait through repeated rate-limit/CAPTCHA blocks.
