@@ -45,23 +45,105 @@
     name: firewalld.service
     enabled: true
     state: started
-- name: Configure firewall services
+
+- name: Configure firewall services for FedoraWorkstation zone
   ansible.posix.firewalld:
-    service: "{{ item.service }}"
+    zone: FedoraWorkstation
+    service: "{{ item }}"
     permanent: true
     immediate: true
-    state: "{{ item.state }}"
+    state: enabled
   loop:
-    - { service: ssh, state: disabled }
-    - { service: mdns, state: enabled }
-- name: Disable wide port ranges
+    - ssh
+    - mdns
+
+- name: Enable default Fedora high ports for FedoraWorkstation zone
   ansible.posix.firewalld:
+    zone: FedoraWorkstation
     port: "{{ item }}"
     permanent: true
-    state: disabled
+    immediate: true
+    state: enabled
   loop:
     - 1025-65535/udp
     - 1025-65535/tcp
+
+- name: List NetworkManager connections
+  ansible.builtin.command:
+    argv:
+      - nmcli
+      - -t
+      - -f
+      - UUID,TYPE
+      - connection
+      - show
+  register: asahi_nm_connections
+  changed_when: false
+  check_mode: false
+  when: (trusted_wifi_ssid | default('') | length) > 0
+
+- name: Inspect Wi-Fi connection SSIDs and firewall zones
+  ansible.builtin.command:
+    argv:
+      - nmcli
+      - -t
+      - -f
+      - connection.zone,802-11-wireless.ssid
+      - connection
+      - show
+      - uuid
+      - "{{ item.split(':')[0] }}"
+  loop: "{{ asahi_nm_connections.stdout_lines | default([]) | select('search', ':802-11-wireless$') | list }}"
+  loop_control:
+    label: "{{ item.split(':')[0] }}"
+  register: asahi_wifi_profiles
+  changed_when: false
+  check_mode: false
+  when: (trusted_wifi_ssid | default('') | length) > 0
+
+- name: Assign trusted Wi-Fi connection to FedoraWorkstation zone
+  ansible.builtin.command:
+    argv:
+      - nmcli
+      - connection
+      - modify
+      - uuid
+      - "{{ item.item.split(':')[0] }}"
+      - connection.zone
+      - FedoraWorkstation
+  loop: "{{ asahi_wifi_profiles.results | default([]) }}"
+  loop_control:
+    label: "{{ item.item.split(':')[0] }}"
+  when:
+    - (trusted_wifi_ssid | default('') | length) > 0
+    - ('802-11-wireless.ssid:' ~ (trusted_wifi_ssid | default(''))) in item.stdout_lines
+    - "'connection.zone:FedoraWorkstation' not in item.stdout_lines"
+  changed_when: true
+
+- name: Enable dhcpv6-client on drop zone
+  ansible.posix.firewalld:
+    zone: drop
+    service: dhcpv6-client
+    permanent: true
+    immediate: true
+    state: enabled
+
+- name: Check default firewalld zone
+  ansible.builtin.command:
+    argv:
+      - firewall-cmd
+      - --get-default-zone
+  register: asahi_default_firewall_zone
+  changed_when: false
+  check_mode: false
+
+- name: Set default firewalld zone to drop
+  ansible.builtin.command:
+    argv:
+      - firewall-cmd
+      - --set-default-zone=drop
+  when: asahi_default_firewall_zone.stdout | trim != 'drop'
+  changed_when: true
 - name: Check if swap config exist
   ansible.builtin.stat:
     path: /etc/tmpfiles.d/asahi-enable-zswap.conf
