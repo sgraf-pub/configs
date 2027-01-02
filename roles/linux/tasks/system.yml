@@ -105,3 +105,32 @@
     regexp: '(?<=\s)x-systemd\.growfs(?=\s|$)'
     replace: "defaults"
   notify: Reload systemd
+- name: Ensure /etc/libinput directory exists
+  ansible.builtin.file:
+    path: /etc/libinput
+    state: directory
+    mode: "0755"
+  when: ansible_facts['product_name'] | default('') == 'StarLite'
+- name: Mark StarLite magnetic keyboard as internal for libinput DWT
+  ansible.builtin.copy:
+    content: |
+      [StarLite Magnetic Keyboard]
+      MatchUdevType=keyboard
+      MatchBus=usb
+      MatchVendor=0x1018
+      MatchProduct=0x1006
+      AttrKeyboardIntegration=internal
+    dest: /etc/libinput/local-overrides.quirks
+    mode: "0644"
+  when: ansible_facts['product_name'] | default('') == 'StarLite'
+# yamllint disable rule:line-length
+- name: Mark StarLite magnetic touchpad as internal for libinput DWT
+  ansible.builtin.copy:
+    content: |
+      touchpad:usb:v1018p1006:name:StarLite StarLite Magnetic Keyboard Touchpad:*
+       ID_INPUT_TOUCHPAD_INTEGRATION=internal
+    dest: /etc/udev/hwdb.d/71-touchpad-local.hwdb
+    mode: "0644"
+  notify: Reload input hwdb
+  when: ansible_facts['product_name'] | default('') == 'StarLite'
+# yamllint enable rule:line-length

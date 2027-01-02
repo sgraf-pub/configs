@@ -37,3 +37,18 @@
     - var_user is defined
     - var_user | length > 0
     - linux_idle_powersave_user_bus.stat.exists | default(false)
+
+- name: Update systemd hwdb
+  ansible.builtin.command: systemd-hwdb update
+  changed_when: true
+  listen: Reload input hwdb
+
+- name: Trigger input udev rules
+  ansible.builtin.command:
+    argv:
+      - udevadm
+      - trigger
+      - --subsystem-match=input
+      - --action=change
+  changed_when: true
+  listen: Reload input hwdb
